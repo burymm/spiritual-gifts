@@ -120,9 +120,11 @@ export class ProfilePersistence {
         // У почты пока нет профиля — берём локальный, он «заберётся» при
         // первом сохранении (см. PATCH с ownerEmail на бэке).
         if (!loaded) claimAfterLoad = await this.loadStored();
-      } else {
-        await this.loadStored();
       }
+      // Без входа профили закрыты (API отвечает 401): сохранённый id не
+      // трогаем — подхватим его после входа, в onAuthChanged. Иначе
+      // анонимный GET /profiles/:id на /auth/callback получает 401, и
+      // интерсептор уводит на /login, теряя токен из #token=.
     } catch (error) {
       console.warn('[profile] не удалось загрузить сохранённый профиль', error);
     } finally {
@@ -197,7 +199,13 @@ export class ProfilePersistence {
         });
         return;
       }
-      if (!(await this.loadMine())) this.pendingSave = true;
+      if (!(await this.loadMine())) {
+        // Своего профиля нет: возможно, остался профиль без владельца
+        // (до обязательного входа) — забираем его и сохраняем, чтобы PATCH
+        // проставил owner_email. Иначе создадим новый при первом изменении.
+        await this.loadStored();
+        this.pendingSave = true;
+      }
     } finally {
       this.restoring = false;
       if (this.pendingSave || this.changedWhileRestoring) {
